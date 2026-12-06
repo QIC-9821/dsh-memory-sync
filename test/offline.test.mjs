@@ -49,19 +49,25 @@ test('export then import round-trips and reports identical files', async () => {
 
   const again = await importSnapshot(b.cfg, exported.path, { dryRun: true })
   assert.equal(again.written.length, 0)
-  assert.ok(again.skipped.every((item) => item.reason === 'identical'))
+  assert.ok(
+    again.skipped.every((item) => item.reason === 'identical' || item.reason === 'daily-unchanged'),
+  )
 })
 
-test('local conflict keeps a longer daily file', async () => {
+test('local conflict merges daily files instead of overwriting', async () => {
   const a = await makeTree()
   const b = await makeTree()
-  // b has a longer daily; a's snapshot is shorter and must not truncate it.
-  await fs.writeFile(join(b.root, 'daily', '2026-11-08.md'), 'long daily line\nline two\nline three\nline four\n', 'utf8')
+  // b and a both wrote entries: neither side may lose what it wrote.
+  await fs.writeFile(join(a.root, 'daily', '2026-11-08.md'), '[08:00] a only\n§\n[09:00] shared\n§\n', 'utf8')
+  await fs.writeFile(join(b.root, 'daily', '2026-11-08.md'), '[09:00] shared\n§\n[10:00] b only\n§\n', 'utf8')
   b.cfg = { ...b.cfg, conflict: 'local' }
   const exported = await exportSnapshot(a.cfg, {})
   const result = await importSnapshot(b.cfg, exported.path, {})
-  assert.equal(await fs.readFile(join(b.root, 'daily', '2026-11-08.md'), 'utf8'), 'long daily line\nline two\nline three\nline four\n')
-  assert.ok(result.skipped.some((item) => item.path === 'daily/2026-11-08.md'))
+  const merged = await fs.readFile(join(b.root, 'daily', '2026-11-08.md'), 'utf8')
+  assert.ok(merged.includes('[08:00] a only'), 'the remote entry must not be dropped')
+  assert.ok(merged.includes('[10:00] b only'), 'the local entry must not be dropped')
+  assert.equal(merged.match(/\[09:00\] shared/g).length, 1)
+  assert.ok(result.written.includes('daily/2026-11-08.md'))
 })
 
 test('a missing snapshot file is rejected clearly', async () => {

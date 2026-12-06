@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { gzipSync } from 'node:zlib'
 
-import { applySnapshot, buildSnapshot, parseSnapshot, pruneSnapshots } from '../lib/archive.mjs'
+import { applySnapshot, buildSnapshot, mergeDailyBlocks, parseSnapshot, pruneSnapshots } from '../lib/archive.mjs'
 
 async function tempTree(files) {
   const root = mkdtempSync(join(tmpdir(), 'memsync-'))
@@ -47,13 +47,32 @@ test('apply creates missing files, backs up and skips newer local', async () => 
   assert.equal(await fs.readFile(join(target, 'KEY.md'), 'utf8'), 'local key')
 })
 
-test('daily files never shrink', async () => {
-  const source = await tempTree({ 'daily/2026-11-07.md': 'short' })
+test('daily files are merged, never shrunk and never overwritten', async () => {
+  const source = await tempTree({ 'daily/2026-11-07.md': '[10:00] remote only\n§\n[08:00] both sides\n§\n' })
   const doc = parseSnapshot((await buildSnapshot(source, { machine: 'pc' })).body)
-  const target = await tempTree({ 'daily/2026-11-07.md': 'a much longer local day log' })
+  const target = await tempTree({ 'daily/2026-11-07.md': '[08:00] both sides\n§\n[09:00] local only\n§\n' })
   const result = await applySnapshot(target, doc)
-  assert.ok(result.skipped.some((s) => s.reason === 'local-daily-longer'))
-  assert.equal(await fs.readFile(join(target, 'daily/2026-11-07.md'), 'utf8'), 'a much longer local day log')
+  assert.ok(result.written.includes('daily/2026-11-07.md'))
+  assert.ok(!result.skipped.some((s) => s.reason === 'local-daily-longer'))
+  const merged = await fs.readFile(join(target, 'daily/2026-11-07.md'), 'utf8')
+  assert.ok(merged.includes('[08:00] both sides'))
+  assert.ok(merged.includes('[09:00] local only'))
+  assert.ok(merged.includes('[10:00] remote only'))
+  assert.equal(merged.match(/\[08:00\] both sides/g).length, 1, 'duplicate block must be dropped')
+  assert.ok(merged.indexOf('[09:00]') < merged.indexOf('[10:00]'), 'entries stay in clock order')
+
+  const again = await applySnapshot(target, doc)
+  assert.deepEqual(again.skipped.map((s) => s.reason), ['daily-unchanged'])
+})
+
+test('mergeDailyBlocks keeps CRLF, drops duplicates and sorts by [HH:MM]', () => {
+  const local = '[19:17] pc early\r\n§\r\n[20:10] tablet\r\n§\r\n'
+  const remote = '[19:17] pc early\r\n§\r\n[20:14] pc late\r\n§\r\n'
+  const merged = mergeDailyBlocks(local, remote)
+  assert.equal(merged, '[19:17] pc early\r\n§\r\n[20:10] tablet\r\n§\r\n[20:14] pc late\r\n§\r\n')
+  assert.equal(mergeDailyBlocks(merged, remote), merged, 're-merging the same remote changes nothing')
+  assert.equal(mergeDailyBlocks('', remote), remote)
+  assert.equal(mergeDailyBlocks(local, ''), local)
 })
 
 test('unsafe paths are rejected', () => {

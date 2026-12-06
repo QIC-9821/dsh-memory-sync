@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-06
+
+### Fixed
+
+- `daily/` logs are merged block by block instead of being replaced as a whole
+  file. The old rule skipped the remote copy whenever the local file was longer
+  (`local-daily-longer`), so when both ends appended to the same day the shorter
+  side lost its entries. `mergeDailyBlocks` now unions the blocks, orders them by
+  their `[HH:MM]` prefix (untimed blocks keep their relative order and go last)
+  and reports `daily-unchanged` when a re-sync would change nothing.
+- Tool output is always JSON-safe: `memory_sync` used to return objects holding
+  `undefined` (`nextAt`, `wakeUntil`), which the host rejected with
+  `value is not lossless JSON`. Every branch now goes through `jsonSafeTool` and
+  those two fields are omitted when absent.
+
 ## [0.6.0] - 2026-11-19
 
 ### Added
